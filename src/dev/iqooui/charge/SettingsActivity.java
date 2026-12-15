@@ -144,7 +144,7 @@ public final class SettingsActivity extends Activity {
         mark.setImageResource(R.drawable.ic_launcher);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         top.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        weight(top, new View(this));
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         status = pill("已关闭", HERO_TINT, HERO_MUTED);
         top.addView(status);
         box.addView(top);
