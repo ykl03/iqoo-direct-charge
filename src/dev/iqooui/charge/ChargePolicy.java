@@ -23,10 +23,16 @@ final class ChargePolicy {
         return validPackage(expected) && expected.equals(current);
     }
 
-    // Only called for a stock GameCube foreground session, even in default mode.
-    static int thresholdFor(boolean enabled, boolean customApps, Set<String> selected, String pkg, int percent) {
+    // Never run both stock and independent foreground triggers for the same setting.
+    static int thresholdFor(boolean enabled, boolean customApps, boolean appTrigger,
+                            Set<String> selected, String pkg, int percent) {
         if (!enabled || !validPackage(pkg) || !validThreshold(percent)) return DENIED;
+        if (customApps != appTrigger) return DENIED;
         return !customApps || (selected != null && selected.contains(pkg)) ? percent : DENIED;
+    }
+
+    static boolean onMainDisplay(boolean focused, boolean running, int displayId, int userId, int hostUserId) {
+        return focused && running && displayId == 0 && userId == hostUserId;
     }
 
     static boolean eligible(int level, int scale, boolean healthy, int minPercent) {

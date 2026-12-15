@@ -16,18 +16,24 @@ public final class ConfigProvider extends ContentProvider {
     private static final String AUTH = "io.github.ykl03.iqoo_direct_charge.config";
     private static final String COLUMN = "min_percent";
     private static final Uri DECISION = Uri.parse("content://" + AUTH + "/decision");
+    private static final Uri APP_DECISION = Uri.parse("content://" + AUTH + "/app-decision");
+    static final Uri APP_MODE = Uri.parse("content://" + AUTH + "/app-mode");
 
     @Override public boolean onCreate() { return true; }
 
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
         Context context = getContext();
         if (context == null || !allowedCaller(context)) throw new SecurityException("GameCube configuration is private");
-        if (!DECISION.equals(uri) || projection != null || selection != null || order != null
-                || args == null || args.length != 1 || !ChargePolicy.validPackage(args[0])) {
+        boolean mode = APP_MODE.equals(uri);
+        boolean appTrigger = APP_DECISION.equals(uri);
+        if ((!mode && !appTrigger && !DECISION.equals(uri)) || projection != null || selection != null || order != null
+                || (mode ? args != null : args == null || args.length != 1 || !ChargePolicy.validPackage(args[0]))) {
             throw new IllegalArgumentException("Expected one application package");
         }
         ChargeSettings config = ChargeSettings.read(context);
-        int decision = ChargePolicy.thresholdFor(config.enabled, config.customApps, config.apps, args[0], config.percent);
+        int decision = mode ? (config.enabled && config.customApps && !config.apps.isEmpty()
+                ? config.percent : ChargePolicy.DENIED)
+                : ChargePolicy.thresholdFor(config.enabled, config.customApps, appTrigger, config.apps, args[0], config.percent);
         MatrixCursor cursor = new MatrixCursor(new String[]{COLUMN}, 1);
         cursor.addRow(new Object[]{decision});
         return cursor;
@@ -48,7 +54,20 @@ public final class ConfigProvider extends ContentProvider {
 
     static int thresholdFor(Context context, String appPackage) {
         if (!ChargePolicy.validPackage(appPackage)) return ChargePolicy.DENIED;
-        try (Cursor cursor = context.getContentResolver().query(DECISION, null, null, new String[]{appPackage}, null)) {
+        return readDecision(context, DECISION, new String[]{appPackage});
+    }
+
+    static int appThresholdFor(Context context, String appPackage) {
+        if (!ChargePolicy.validPackage(appPackage)) return ChargePolicy.DENIED;
+        return readDecision(context, APP_DECISION, new String[]{appPackage});
+    }
+
+    static boolean appModeEnabled(Context context) {
+        return readDecision(context, APP_MODE, null) != ChargePolicy.DENIED;
+    }
+
+    private static int readDecision(Context context, Uri uri, String[] args) {
+        try (Cursor cursor = context.getContentResolver().query(uri, null, null, args, null)) {
             if (cursor == null || !cursor.moveToFirst()) {
                 Log.i("IqoouiDirectCharge", "Config provider returned no decision");
                 return ChargePolicy.DENIED;

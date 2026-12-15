@@ -77,7 +77,7 @@ public final class SettingsActivity extends Activity {
         percentButton.setOnClickListener(v -> choosePercent());
         page.addView(percentButton);
         page.addView(text("门槛可设 20%～100%。首次进入应用或插入有线电源时检查；仅电量上涨不会重新尝试。", 14));
-        page.addView(text("在 LSPosed 中启用本模块，作用域只选「游戏魔盒」。应用还须被原厂游戏助手识别；如系统支持，请先将它添加到游戏魔盒。", 14));
+        page.addView(text("LSPosed 作用域只选「游戏魔盒」。自选应用无需加入游戏魔盒，但需设备支持原厂全局直驱。", 14));
         page.addView(text("如果装有 iqooui 动图，请先退出游戏，再关闭旧模块里的直驱联动。更改设置后建议退出目标应用再进入。", 14));
         page.addView(text("原厂确认与温控策略保持不变。诊断日志：IqoouiDirectCharge。" + version(), 13));
     }
@@ -92,7 +92,7 @@ public final class SettingsActivity extends Activity {
             appsButton.setText(settings.customApps ? "联动范围：仅选中的应用（" + settings.apps.size() + " 个）"
                     : "联动范围：游戏魔盒识别的游戏（默认）");
             summary.setText(!settings.customApps ? "无需逐个选择游戏，与旧版联动范围一致。"
-                    : settings.apps.isEmpty() ? "自定义名单为空，不会触发联动。" : "仅勾选且被游戏魔盒识别的应用可联动。");
+                    : settings.apps.isEmpty() ? "自定义名单为空，不会触发联动。" : "仅在选中的应用处于前台时联动，无需添加到游戏魔盒。");
             percentButton.setText("最低启用电量：" + settings.percent + "%");
         } finally { rendering = false; }
     }

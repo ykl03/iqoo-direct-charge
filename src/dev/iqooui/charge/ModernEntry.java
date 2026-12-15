@@ -13,6 +13,14 @@ public final class ModernEntry extends XposedModule {
     }
 
     @Override public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        if (AppDirectCharge.target(param.getPackageName(), processName)) {
+            try {
+                AppDirectCharge.install(this, param.getClassLoader());
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                android.util.Log.w("IqoouiDirectCharge", "Custom app charging unsupported; no request sent", e);
+            }
+            return;
+        }
         if (!GameDirectCharge.target(param.getPackageName(), processName)) return;
         try {
             GameDirectCharge.install(this, param.getClassLoader());

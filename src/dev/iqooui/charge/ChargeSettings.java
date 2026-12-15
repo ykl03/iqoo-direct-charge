@@ -42,19 +42,25 @@ final class ChargeSettings {
     }
 
     static boolean setEnabled(Context context, boolean enabled) {
-        return prefs(context).edit().putBoolean(ENABLED, enabled).commit();
+        return save(context, prefs(context).edit().putBoolean(ENABLED, enabled));
     }
 
     static boolean setPercent(Context context, int percent) {
-        return ChargePolicy.validThreshold(percent) && prefs(context).edit().putInt(PERCENT, percent).commit();
+        return ChargePolicy.validThreshold(percent) && save(context, prefs(context).edit().putInt(PERCENT, percent));
     }
 
     static boolean setApps(Context context, Set<String> apps) {
-        return prefs(context).edit().putBoolean(CUSTOM, true).putStringSet(APPS, new HashSet<>(apps)).commit();
+        return save(context, prefs(context).edit().putBoolean(CUSTOM, true).putStringSet(APPS, new HashSet<>(apps)));
     }
 
     static boolean useStockGames(Context context) {
-        return prefs(context).edit().putBoolean(CUSTOM, false).commit();
+        return save(context, prefs(context).edit().putBoolean(CUSTOM, false));
+    }
+
+    private static boolean save(Context context, SharedPreferences.Editor edit) {
+        if (!edit.commit()) return false;
+        context.getContentResolver().notifyChange(ConfigProvider.APP_MODE, null, 0);
+        return true;
     }
 
     private static ChargeSettings defaults() {
