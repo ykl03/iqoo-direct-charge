@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">iQOO 直驱供电</string>
+    <string name="module_description">联动原厂游戏助手的直驱供电，支持自选应用和电量门槛</string>
+</resources>
