@@ -2,84 +2,170 @@ package dev.iqooui.charge;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.InputType;
-import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
 import android.view.WindowInsets;
-import android.widget.ArrayAdapter;
+import android.view.WindowInsetsController;
 import android.widget.Button;
-import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.text.Collator;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import io.github.ykl03.iqoo_direct_charge.R;
 
 public final class SettingsActivity extends Activity {
+    private static final int HERO_INK = 0xfff1fbf7, HERO_MUTED = 0xffb7d9cc;
+    private static final int LIME = 0xffc9f68d, HERO_TINT = 0xff245447;
+    private int bg, surface, ink, muted, accent, tint, border, ripple;
     private Switch enabled;
-    private Button appsButton, percentButton;
-    private TextView summary;
+    private TextView status, rangeValue, rangeHint, batteryValue;
     private boolean rendering;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView screen = new ScrollView(this);
-        screen.setBackgroundColor(Color.rgb(246, 250, 248));
-        screen.setFillViewport(true);
-        screen.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            }
-            return insets;
-        });
-        setContentView(screen);
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(20), dp(20), dp(24));
-        screen.addView(page);
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        bg = dark ? 0xff101a17 : 0xfff2f7f5;
+        surface = dark ? 0xff172521 : Color.WHITE;
+        ink = dark ? 0xffecf8f3 : 0xff142b25;
+        muted = dark ? 0xffa7bdb4 : 0xff546760;
+        accent = dark ? 0xff90e9cb : 0xff00695a;
+        tint = dark ? 0xff203d33 : 0xffd9f3e8;
+        border = dark ? 0xff2c443a : 0xffdce9e3;
+        ripple = dark ? 0x2890e9cb : 0x1a00695a;
 
-        TextView title = text("iQOO 直驱供电", 28);
-        title.setTextColor(Color.rgb(21, 74, 59));
+        ScrollView screen = new ScrollView(this);
+        screen.setBackgroundColor(bg);
+        screen.setFillViewport(true);
+        screen.setClipToPadding(false);
+        screen.setVerticalScrollBarEnabled(false);
+        setContentView(screen);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            screen.setOnApplyWindowInsetsListener((view, insets) -> {
+                WindowInsetsController bars = view.getWindowInsetsController();
+                if (bars != null) bars.setSystemBarsAppearance(dark ? 0 : flags, flags);
+                Insets barsInset = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                view.setPadding(barsInset.left, barsInset.top, barsInset.right, barsInset.bottom);
+                return insets;
+            });
+        }
+        getWindow().setStatusBarColor(Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : bg);
+        getWindow().setNavigationBarColor(Build.VERSION.SDK_INT >= 30 ? Color.TRANSPARENT : bg);
+
+        FrameLayout shell = new FrameLayout(this);
+        screen.addView(shell, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout page = vertical();
+        page.setPadding(dp(20), dp(20), dp(20), dp(24));
+        shell.addView(page, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
+        shell.addOnLayoutChangeListener((view, left, topEdge, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int width = Math.min(dp(580), right - left);
+            if (width > 0 && page.getLayoutParams().width != width) {
+                page.getLayoutParams().width = width;
+                page.requestLayout();
+            }
+        });
+
+        LinearLayout brand = horizontal();
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        TextView wordmark = text("iQOO  /  DIRECT CHARGE", 11, accent, true);
+        wordmark.setLetterSpacing(0.08f);
+        weight(brand, wordmark);
+        TextView version = pill(version(), bg, muted);
+        brand.addView(version);
+        page.addView(brand);
+        TextView title = text("直驱供电", 34, ink, true);
+        title.setAccessibilityHeading(true);
         page.addView(title);
-        page.addView(text("默认跟随原厂游戏助手的游戏识别，也可仅对选中的应用联动。", 15));
+        TextView lead = text("管理有线供电的自动联动", 14, muted, false);
+        page.addView(lead);
+        append(page, masterCard(), 20);
+
+        append(page, section("联动规则"), 24);
+        LinearLayout rules = card();
+        append(page, rules, 8);
+        LinearLayout scope = row("联动范围", 0, this::chooseAppMode);
+        rangeValue = (TextView) scope.findViewWithTag("value");
+        rangeHint = (TextView) scope.findViewWithTag("hint");
+        rules.addView(scope);
+        View divider = new View(this);
+        divider.setBackgroundColor(border);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+        dividerParams.setMargins(dp(62), 0, dp(16), 0);
+        rules.addView(divider, dividerParams);
+        LinearLayout battery = row("最低启用电量", 1, this::choosePercent);
+        batteryValue = (TextView) battery.findViewWithTag("value");
+        ((TextView) battery.findViewWithTag("hint")).setText("达到门槛后才请求原厂直驱");
+        rules.addView(battery);
+
+        append(page, section("使用指南"), 24);
+        LinearLayout guide = card();
+        LinearLayout details = vertical();
+        details.setPadding(dp(16), dp(2), dp(16), dp(14));
+        guide.addView(row("兼容性与使用提示", 2, () -> {
+            details.setVisibility(details.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        }));
+        details.setVisibility(View.GONE);
+        for (String line : new String[]{"LSPosed 作用域只选「游戏魔盒」。自选应用无需加入游戏魔盒，但设备须支持原厂全局直驱。",
+                "重启后未生效，可先打开一次原厂游戏魔盒。更改设置后建议退出目标应用再进入；仅电量上涨不会重试。",
+                "若同时使用 iqooui 动图，先关闭旧模块的直驱联动。原厂确认与温控策略保持不变。",
+                "诊断日志：IqoouiDirectCharge"}) append(details, text(line, 13, muted, false), 6);
+        guide.addView(details);
+        append(page, guide, 8);
+        AppPicker.rebind(this, this::render);
+    }
+
+    private LinearLayout masterCard() {
+        LinearLayout box = vertical();
+        GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff102c26, 0xff1c5040});
+        gradient.setCornerRadius(dp(26));
+        box.setBackground(gradient);
+        box.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout top = horizontal();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.ic_launcher);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        weight(top, new View(this));
+        status = pill("已关闭", HERO_TINT, HERO_MUTED);
+        top.addView(status);
+        box.addView(top);
 
         enabled = new Switch(this);
         enabled.setText("启用直驱联动");
-        enabled.setTextSize(17);
-        enabled.setMinHeight(dp(54));
-        page.addView(enabled);
+        enabled.setTextColor(HERO_INK);
+        enabled.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        enabled.setTextSize(20);
+        enabled.setMinHeight(dp(56));
+        enabled.setSwitchPadding(dp(16));
+        enabled.setShowText(false);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        enabled.setThumbTintList(new ColorStateList(states, new int[]{LIME, 0xffe1e9e4}));
+        enabled.setTrackTintList(new ColorStateList(states, new int[]{0xff589777, 0xff61786f}));
         enabled.setOnCheckedChangeListener((button, checked) -> {
             if (!rendering) saved(ChargeSettings.setEnabled(this, checked));
         });
-
-        appsButton = new Button(this);
-        appsButton.setOnClickListener(v -> chooseAppMode());
-        page.addView(appsButton);
-        summary = text("", 14);
-        page.addView(summary);
-
-        percentButton = new Button(this);
-        percentButton.setOnClickListener(v -> choosePercent());
-        page.addView(percentButton);
-        page.addView(text("门槛可设 20%～100%。首次进入应用或插入有线电源时检查；仅电量上涨不会重新尝试。", 14));
-        page.addView(text("LSPosed 作用域只选「游戏魔盒」。自选应用无需加入游戏魔盒，但需设备支持原厂全局直驱。", 14));
-        page.addView(text("如果装有 iqooui 动图，请先退出游戏，再关闭旧模块里的直驱联动。更改设置后建议退出目标应用再进入。", 14));
-        page.addView(text("原厂确认与温控策略保持不变。诊断日志：IqoouiDirectCharge。" + version(), 13));
+        append(box, enabled, 6);
+        box.addView(text("满足联动条件时，向原厂请求直驱供电。", 13, HERO_MUTED, false));
+        return box;
     }
 
     @Override protected void onResume() { super.onResume(); render(); }
@@ -89,116 +175,236 @@ public final class SettingsActivity extends Activity {
         rendering = true;
         try {
             enabled.setChecked(settings.enabled);
-            appsButton.setText(settings.customApps ? "联动范围：仅选中的应用（" + settings.apps.size() + " 个）"
-                    : "联动范围：游戏魔盒识别的游戏（默认）");
-            summary.setText(!settings.customApps ? "无需逐个选择游戏，与旧版联动范围一致。"
-                    : settings.apps.isEmpty() ? "自定义名单为空，不会触发联动。" : "仅在选中的应用处于前台时联动，无需添加到游戏魔盒。");
-            percentButton.setText("最低启用电量：" + settings.percent + "%");
+            status.setText(settings.enabled ? "联动已启用" : "联动已关闭");
+            status.setTextColor(settings.enabled ? LIME : HERO_MUTED);
+            rangeValue.setText(settings.customApps ? "已选 " + settings.apps.size() + " 个" : "默认游戏");
+            rangeHint.setText(!settings.customApps ? "跟随游戏魔盒识别"
+                    : settings.apps.isEmpty() ? "名单为空，不会触发" : "仅联动选中的前台应用");
+            batteryValue.setText(settings.percent + "%");
         } finally { rendering = false; }
     }
 
-    private void choosePercent() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setText(Integer.toString(ChargeSettings.read(this).percent));
-        input.setSelectAllOnFocus(true);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("最低启用电量（%）")
-                .setMessage("请输入 20 到 100 之间的整数。原厂直驱限制仍然有效。")
-                .setView(input).setNegativeButton("取消", null).setPositiveButton("保存", null).create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            int percent;
-            try { percent = Integer.parseInt(input.getText().toString().trim()); }
-            catch (NumberFormatException e) { percent = -1; }
-            if (!ChargePolicy.validThreshold(percent)) { input.setError("请输入 20～100 的整数"); return; }
-            if (saved(ChargeSettings.setPercent(this, percent))) dialog.dismiss();
-        });
-    }
-
     private void chooseAppMode() {
-        new AlertDialog.Builder(this).setTitle("联动范围").setItems(
-                new String[]{"游戏魔盒识别的游戏（默认）", "仅选中的应用…"}, (dialog, choice) -> {
-                    if (choice == 0) saved(ChargeSettings.useStockGames(this));
-                    else chooseApps();
-                }).setNegativeButton("取消", null).show();
-    }
-
-    private void chooseApps() {
-        Set<String> draft = new HashSet<>(ChargeSettings.read(this).apps);
-        List<AppRow> all = listApps(draft);
-        List<AppRow> visible = new ArrayList<>();
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), 0, dp(16), 0);
-        EditText search = new EditText(this);
-        search.setHint("搜索应用名称或包名");
-        search.setSingleLine(true);
-        panel.addView(search);
-        TextView count = text("", 14);
-        panel.addView(count);
-        ListView list = new ListView(this);
-        list.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
-        panel.addView(list, new LinearLayout.LayoutParams(-1, dp(280)));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("选择联动应用")
-                .setView(panel).setNegativeButton("取消", null).setNeutralButton("清空", null)
-                .setPositiveButton("保存", null).create();
-
-        Runnable updateCount = () -> count.setText("已选 " + draft.size() + " 个"
-                + (visible.isEmpty() ? " · 没有匹配的应用" : ""));
-        Runnable refresh = () -> {
-            String term = search.getText().toString().trim().toLowerCase(Locale.ROOT);
-            visible.clear();
-            List<String> labels = new ArrayList<>();
-            for (AppRow app : all) {
-                if (!app.label.toLowerCase(Locale.ROOT).contains(term)
-                        && !app.pkg.toLowerCase(Locale.ROOT).contains(term)) continue;
-                visible.add(app);
-                labels.add(app.label + "\n" + app.pkg);
-            }
-            list.clearChoices();
-            list.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_multiple_choice, labels));
-            for (int i = 0; i < visible.size(); i++) list.setItemChecked(i, draft.contains(visible.get(i).pkg));
-            updateCount.run();
-        };
-        list.setOnItemClickListener((parent, row, position, id) -> {
-            String pkg = visible.get(position).pkg;
-            if (list.isItemChecked(position)) draft.add(pkg); else draft.remove(pkg);
-            updateCount.run();
-        });
-        search.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refresh.run(); }
-            @Override public void afterTextChanged(Editable s) { }
-        });
-        refresh.run();
+        ChargeSettings settings = ChargeSettings.read(this);
+        LinearLayout panel = panel();
+        panel.addView(heading("联动范围", "选择哪些前台应用可触发直驱"));
+        AlertDialog dialog = createDialog(panel);
+        append(panel, modeTile("默认游戏", "跟随游戏魔盒识别，不用逐个添加", !settings.customApps, () -> {
+            if (saved(ChargeSettings.useStockGames(this))) dialog.dismiss();
+        }), 18);
+        append(panel, modeTile("自选应用", "按名单联动，无需加入游戏魔盒", settings.customApps, () -> {
+            dialog.dismiss();
+            AppPicker.show(this, this::render);
+        }), 8);
+        Button cancel = button("取消", false);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        append(panel, cancel, 14);
         dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> { draft.clear(); refresh.run(); });
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (saved(ChargeSettings.setApps(this, draft))) dialog.dismiss();
-        });
     }
 
-    private List<AppRow> listApps(Set<String> selected) {
-        PackageManager pm = getPackageManager();
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        Map<String, AppRow> byPackage = new HashMap<>();
-        for (ResolveInfo app : pm.queryIntentActivities(launcher, 0)) {
-            if (app.activityInfo == null) continue;
-            String pkg = app.activityInfo.packageName;
-            if (!ChargePolicy.validPackage(pkg) || pkg.equals(getPackageName()) || pkg.equals(ChargeSettings.HOST_PACKAGE)) continue;
-            CharSequence label = app.activityInfo.applicationInfo.loadLabel(pm);
-            byPackage.putIfAbsent(pkg, new AppRow(pkg, label == null ? pkg : label.toString()));
-        }
-        for (String pkg : selected) byPackage.putIfAbsent(pkg, new AppRow(pkg, "已选（当前列表不可见）"));
-        List<AppRow> entries = new ArrayList<>(byPackage.values());
-        Collator col = Collator.getInstance();
-        entries.sort((a, b) -> {
-            int compare = Boolean.compare(selected.contains(b.pkg), selected.contains(a.pkg));
-            if (compare == 0) compare = col.compare(a.label, b.label);
-            return compare == 0 ? a.pkg.compareTo(b.pkg) : compare;
+    private void choosePercent() {
+        LinearLayout panel = panel();
+        panel.addView(heading("最低启用电量", "电量达标时才会向原厂请求直驱"));
+        TextView value = text("", 42, accent, true);
+        value.setGravity(Gravity.CENTER_HORIZONTAL);
+        append(panel, value, 10);
+        final int min = ChargePolicy.MIN_PERCENT, max = ChargePolicy.MAX_PERCENT;
+        int[] draft = {ChargeSettings.read(this).percent};
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(draft[0] - min);
+        bar.setMinHeight(dp(48));
+        bar.setProgressTintList(ColorStateList.valueOf(accent));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(border));
+        bar.setThumbTintList(ColorStateList.valueOf(accent));
+        Runnable label = () -> {
+            value.setText(draft[0] + "%");
+            bar.setContentDescription("最低启用电量，" + draft[0] + "%");
+        };
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seek, int progress, boolean fromUser) {
+                draft[0] = min + progress; label.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seek) { }
+            @Override public void onStopTrackingTouch(SeekBar seek) { }
         });
-        return entries;
+        label.run();
+        panel.addView(bar);
+        LinearLayout limits = horizontal();
+        weight(limits, text(min + "%", 12, muted, true));
+        limits.addView(text(max + "%", 12, muted, true));
+        panel.addView(limits);
+        LinearLayout steps = horizontal();
+        Button minus = button("−", false), plus = button("+", false), preset = button("恢复默认", false);
+        minus.setContentDescription("降低电量门槛一个百分点");
+        plus.setContentDescription("提高电量门槛一个百分点");
+        minus.setOnClickListener(v -> bar.setProgress(Math.max(0, bar.getProgress() - 1)));
+        plus.setOnClickListener(v -> bar.setProgress(Math.min(max - min, bar.getProgress() + 1)));
+        preset.setOnClickListener(v -> bar.setProgress(ChargePolicy.DEFAULT_PERCENT - min));
+        steps.addView(minus, new LinearLayout.LayoutParams(dp(48), -2));
+        weight(steps, preset);
+        steps.addView(plus, new LinearLayout.LayoutParams(dp(48), -2));
+        append(panel, steps, 10);
+        AlertDialog dialog = createDialog(panel);
+        Button cancel = button("取消", false), save = button("保存门槛", true);
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        save.setOnClickListener(v -> { if (saved(ChargeSettings.setPercent(this, draft[0]))) dialog.dismiss(); });
+        LinearLayout actions = horizontal();
+        weight(actions, cancel);
+        weight(actions, save);
+        append(panel, actions, 14);
+        dialog.show();
+    }
+
+    private LinearLayout row(String name, int symbol, Runnable click) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(72));
+        row.setPadding(dp(14), dp(10), dp(12), dp(10));
+        row.setBackground(press(Color.TRANSPARENT, 20));
+        row.setFocusable(true);
+        row.setOnClickListener(v -> click.run());
+        int[] icons = {R.drawable.ic_scope, R.drawable.ic_battery, R.drawable.ic_info};
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(icons[symbol]);
+        icon.setColorFilter(accent);
+        icon.setPadding(dp(8), dp(8), dp(8), dp(8));
+        icon.setBackground(shape(tint, 13));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout words = vertical();
+        words.setPadding(dp(10), 0, dp(5), 0);
+        words.addView(text(name, 16, ink, true));
+        TextView hint = text("", 12, muted, false);
+        hint.setTag("hint");
+        if (symbol == 2) hint.setVisibility(View.GONE);
+        words.addView(hint);
+        weight(row, words);
+        TextView value = pill("", tint, accent);
+        value.setTag("value");
+        if (symbol == 2) value.setVisibility(View.GONE);
+        row.addView(value);
+        TextView arrow = text("›", 22, muted, false);
+        arrow.setGravity(Gravity.CENTER);
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(arrow, new LinearLayout.LayoutParams(dp(18), -2));
+        return row;
+    }
+
+    private LinearLayout modeTile(String title, String hint, boolean active, Runnable click) {
+        LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(12), dp(12));
+        row.setMinimumHeight(dp(64));
+        row.setBackground(press(active ? tint : bg, 17));
+        row.setFocusable(true);
+        row.setOnClickListener(v -> click.run());
+        LinearLayout words = vertical();
+        words.addView(text(title, 16, ink, true));
+        words.addView(text(hint, 12, muted, false));
+        weight(row, words);
+        if (active) row.addView(pill("当前", surface, accent));
+        return row;
+    }
+
+    private LinearLayout heading(String title, String desc) {
+        LinearLayout heading = vertical();
+        TextView label = text(title, 23, ink, true);
+        label.setAccessibilityHeading(true);
+        heading.addView(label);
+        append(heading, text(desc, 13, muted, false), 4);
+        return heading;
+    }
+
+    private AlertDialog createDialog(LinearLayout content) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
+        dialog.setOnShowListener(d -> {
+            if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(shape(surface, 26));
+        });
+        return dialog;
+    }
+
+    private LinearLayout panel() {
+        LinearLayout panel = vertical();
+        panel.setPadding(dp(20), dp(20), dp(20), dp(16));
+        return panel;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = vertical();
+        GradientDrawable shape = shape(surface, 22);
+        shape.setStroke(dp(1), border);
+        card.setBackground(shape);
+        return card;
+    }
+
+    private Button button(String label, boolean primary) {
+        Button button = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        button.setText(label);
+        button.setTextSize(14);
+        button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(48));
+        button.setTextColor(primary ? (bg == 0xff101a17 ? 0xff102c26 : Color.WHITE) : accent);
+        button.setBackground(press(primary ? accent : Color.TRANSPARENT, 14));
+        return button;
+    }
+
+    private TextView section(String title) {
+        TextView label = text(title, 13, accent, true);
+        label.setAccessibilityHeading(true);
+        label.setPadding(dp(3), 0, 0, 0);
+        return label;
+    }
+
+    private TextView pill(String value, int fill, int color) {
+        TextView pill = text(value, 12, color, true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(9), dp(4), dp(9), dp(4));
+        pill.setBackground(shape(fill, 24));
+        return pill;
+    }
+
+    private TextView text(String value, int size, int color, boolean strong) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        if (strong) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return text;
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    private RippleDrawable press(int fill, int radius) {
+        return new RippleDrawable(ColorStateList.valueOf(ripple), shape(fill, radius), shape(Color.WHITE, radius));
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout horizontal() { return new LinearLayout(this); }
+
+    private void append(LinearLayout layout, View view, int gap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(gap);
+        layout.addView(view, lp);
+    }
+
+    private void weight(LinearLayout layout, View view) {
+        layout.addView(view, new LinearLayout.LayoutParams(0, -2, 1));
     }
 
     private boolean saved(boolean result) {
@@ -208,22 +414,9 @@ public final class SettingsActivity extends Activity {
     }
 
     private String version() {
-        try { return " 版本 " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
-        catch (PackageManager.NameNotFoundException e) { return ""; }
-    }
-
-    private TextView text(String value, int size) {
-        TextView text = new TextView(this);
-        text.setText(value);
-        text.setTextSize(size);
-        text.setPadding(0, dp(4), 0, dp(8));
-        return text;
+        try { return "v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException e) { return "LSPosed"; }
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-
-    private static final class AppRow {
-        final String pkg, label;
-        AppRow(String pkg, String label) { this.pkg = pkg; this.label = label; }
-    }
 }

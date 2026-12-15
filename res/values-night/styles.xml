@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="DirectChargeTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#90E9CB</item>
+        <item name="android:windowBackground">#101A17</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>
