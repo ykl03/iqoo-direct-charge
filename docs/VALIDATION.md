@@ -83,4 +83,10 @@ Neo11 同签名覆盖安装（versionCode 3，APK SHA-256 `B83A343A1F06784887A6B
 - 主机单测：`StockReflectionTest` 覆盖已知 p0、重命名但唯一同形方法、重载歧义、静态/畸形方法；原策略与会话单测仍通过。
 - 未知游戏魔盒版本的行为：默认路径支持任意 `c0()` 返回控制器类型、动态找 `p0`/唯一同形请求方法和替代 Context 字段；自选路径取消版本号限制，并动态解析控制器类型和请求方法。缺少关键字段、原厂全局能力不成立或调用失败时不发送/停止请求。
 - 日志导出会把版本、系统、游戏魔盒、设置和最多约 64 KB 的模块日志保存到 `Download/iqoo-direct-charge-log-*.txt`。Hook 日志通过私有 Provider 收集。
-- 截至本记录，Neo11 的 ADB 设备未连接，**0.2.2 尚未在手机上安装回归**；未知版本无法用当前已知 15.0.08.02_de 实测，需连接设备后用已知版本做冒烟测试，并检查日志导出文件。
+- 2026-12-16 已在 iQOO Neo11（V2520A，Android 17/SDK 37，GameCube `15.0.08.02_de`）用 Root 同签名覆盖安装并由 ADB 验证：
+  - 首页正常启动，版本显示 `0.2.2`，原有「联动启用、默认游戏、20%」设置保留。
+  - 冷启动游戏魔盒并重新加载 daemon 后，诊断日志记录 `Attempting selected-app charging on GameCube 15.0.08.02_de` 和 `Independent app watcher ready`，确认动态解析仍能加载已知接口。
+  - 默认游戏路径（AC 有线、电量 65%、门槛 20%）：进入「王者荣耀」时原厂直驱状态 `0 → 1`，回桌面后 `1 → 0`；诊断日志分别记录 `Watching wired power in game`、`Sent stock sidebar request ... stock reports open` 和 `Sent stock off request on game exit`。
+  - 自选路径（临时勾选计算器，AC 有线、电量 66%）：打开计算器 `0 → 1`，回桌面 `1 → 0`；日志记录 `Sent stock global on request for com.android.bbkcalculator` 和 `Sent stock global off request`。随后移除计算器、恢复原来的两项自选名单并切回默认游戏模式，总开关与 20% 门槛未变。
+  - 点击「导出诊断日志」生成 `Download/iqoo-direct-charge-log-*.txt`；第二次导出（1141 字节）包含模块/系统/魔盒版本、设置以及默认游戏和自选路径的开启/关闭事件。
+- 未知游戏魔盒版本本身未能在真机复现（当前只安装 `15.0.08.02_de`），由主机单元测试覆盖反射匹配、歧义失败和失败停止；未测试真实未知版本。
