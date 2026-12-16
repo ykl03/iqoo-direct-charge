@@ -2,6 +2,8 @@ package dev.iqooui.charge;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentValues;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -10,8 +12,11 @@ import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -25,6 +30,15 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import io.github.ykl03.iqoo_direct_charge.R;
 
 public final class SettingsActivity extends Activity {
@@ -127,6 +141,9 @@ public final class SettingsActivity extends Activity {
                 "若同时使用 iqooui 动图，先关闭旧模块的直驱联动。原厂确认与温控策略保持不变。",
                 "诊断日志：IqoouiDirectCharge"}) append(details, text(line, 13, muted, false), 6);
         guide.addView(details);
+        LinearLayout export = row("导出诊断日志", 3, this::exportLog);
+        ((TextView) export.findViewWithTag("hint")).setText("保存到 Download，反馈时附上");
+        guide.addView(export);
         append(page, guide, 8);
         AppPicker.rebind(this, this::render);
     }
@@ -264,7 +281,7 @@ public final class SettingsActivity extends Activity {
         row.setBackground(press(Color.TRANSPARENT, 20));
         row.setFocusable(true);
         row.setOnClickListener(v -> click.run());
-        int[] icons = {R.drawable.ic_scope, R.drawable.ic_battery, R.drawable.ic_info};
+        int[] icons = {R.drawable.ic_scope, R.drawable.ic_battery, R.drawable.ic_info, R.drawable.ic_export};
         ImageView icon = new ImageView(this);
         icon.setImageResource(icons[symbol]);
         icon.setColorFilter(accent);
@@ -282,7 +299,7 @@ public final class SettingsActivity extends Activity {
         weight(row, words);
         TextView value = pill("", tint, accent);
         value.setTag("value");
-        if (symbol == 2) value.setVisibility(View.GONE);
+        if (symbol == 2 || symbol == 3) value.setVisibility(View.GONE);
         row.addView(value);
         TextView arrow = text("›", 22, muted, false);
         arrow.setGravity(Gravity.CENTER);
@@ -411,6 +428,80 @@ public final class SettingsActivity extends Activity {
         render();
         if (!result) Toast.makeText(this, "未写入设置，请重试", Toast.LENGTH_LONG).show();
         return result;
+    }
+
+    private void exportLog() {
+        final String name = "iqoo-direct-charge-log-"
+                + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+        new Thread(() -> {
+            String message;
+            try {
+                saveReport(name, buildDiagnosticReport());
+                message = "日志已导出到 Download/" + name;
+            } catch (Exception e) {
+                message = "导出失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            }
+            final String shown = message;
+            runOnUiThread(() -> Toast.makeText(SettingsActivity.this, shown, Toast.LENGTH_LONG).show());
+        }, "DirectChargeExport").start();
+    }
+
+    private String buildDiagnosticReport() {
+        StringBuilder report = new StringBuilder();
+        report.append("iQOO 直驱供电诊断日志\n");
+        report.append("导出时间: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
+                .format(new Date())).append('\n');
+        PackageManager pm = getPackageManager();
+        try {
+            PackageInfo info = pm.getPackageInfo(getPackageName(), 0);
+            report.append("模块版本: ").append(info.versionName).append(" (").append(info.getLongVersionCode()).append(")\n");
+        } catch (PackageManager.NameNotFoundException e) {
+            report.append("模块版本: 未知\n");
+        }
+        report.append("系统: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(" / Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        try {
+            PackageInfo host = pm.getPackageInfo(ChargeSettings.HOST_PACKAGE, 0);
+            report.append("游戏魔盒: ").append(host.versionName).append(" (").append(host.getLongVersionCode()).append(")\n");
+        } catch (PackageManager.NameNotFoundException e) {
+            report.append("游戏魔盒: 未安装或不可见\n");
+        }
+        ChargeSettings settings = ChargeSettings.read(this);
+        report.append("设置: 总开关=").append(settings.enabled ? "开" : "关")
+                .append(", 联动范围=").append(settings.customApps ? "自选应用" : "默认游戏")
+                .append(", 最低启用电量=").append(settings.percent).append("%\n");
+        if (settings.customApps) {
+            List<String> packages = new ArrayList<>(settings.apps);
+            Collections.sort(packages);
+            report.append("已选应用: ").append(packages.isEmpty() ? "（空）" : android.text.TextUtils.join(", ", packages)).append('\n');
+        }
+        report.append("----- 模块日志（最多保留最近约 64 KB）-----\n");
+        String log = ConfigProvider.readLog(this);
+        report.append(log.isEmpty() ? "（暂无日志；可先复现一次问题再导出）\n" : log);
+        report.append("----- 日志结束 -----\n");
+        return report.toString();
+    }
+
+    private void saveReport(String name, String report) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("无法创建导出文件");
+        try {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new IOException("无法写入导出文件");
+                out.write(report.getBytes(StandardCharsets.UTF_8));
+            }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            getContentResolver().update(uri, done, null, null);
+        } catch (IOException | RuntimeException e) {
+            try { getContentResolver().delete(uri, null, null); } catch (RuntimeException ignored) { }
+            throw e;
+        }
     }
 
     private String version() {

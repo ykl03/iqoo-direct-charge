@@ -17,7 +17,7 @@ public final class ModernEntry extends XposedModule {
             try {
                 AppDirectCharge.install(this, param.getClassLoader());
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-                android.util.Log.w("IqoouiDirectCharge", "Custom app charging unsupported; no request sent", e);
+                DiagnosticLog.warn("Custom app charging unsupported; no request sent", e);
             }
             return;
         }
@@ -25,7 +25,7 @@ public final class ModernEntry extends XposedModule {
         try {
             GameDirectCharge.install(this, param.getClassLoader());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            android.util.Log.w("IqoouiDirectCharge", "Stock charging hook unavailable; no request sent", e);
+            DiagnosticLog.warn("Stock charging hook unavailable; no request sent", e);
         }
     }
 }

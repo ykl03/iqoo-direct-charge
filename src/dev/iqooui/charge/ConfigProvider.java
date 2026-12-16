@@ -10,14 +10,29 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.util.Log;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.Locale;
 
-/** Exposes one read-only decision, not the preferences or the list of selected apps. */
+/** Exposes one read-only decision and accepts private diagnostic log entries. */
 public final class ConfigProvider extends ContentProvider {
     private static final String AUTH = "io.github.ykl03.iqoo_direct_charge.config";
     private static final String COLUMN = "min_percent";
     private static final Uri DECISION = Uri.parse("content://" + AUTH + "/decision");
     private static final Uri APP_DECISION = Uri.parse("content://" + AUTH + "/app-decision");
     static final Uri APP_MODE = Uri.parse("content://" + AUTH + "/app-mode");
+    static final Uri LOG_URI = Uri.parse("content://" + AUTH + "/logs");
+    private static final String LOG_FILE = "diagnostic.log";
+    private static final String LOG_COLUMN = "log";
+    private static final int MAX_LOG_BYTES = 64 * 1024;
+    private static final Object LOG_LOCK = new Object();
 
     @Override public boolean onCreate() { return true; }
 
@@ -62,6 +77,18 @@ public final class ConfigProvider extends ContentProvider {
         return readDecision(context, APP_DECISION, new String[]{appPackage});
     }
 
+    static String readLog(Context context) {
+        File file = new File(context.getFilesDir(), LOG_FILE);
+        synchronized (LOG_LOCK) {
+            try {
+                return file.isFile() ? new String(readBytes(file), StandardCharsets.UTF_8) : "";
+            } catch (IOException e) {
+                Log.w("IqoouiDirectCharge", "Unable to read diagnostic log", e);
+                return "";
+            }
+        }
+    }
+
     static boolean appModeEnabled(Context context) {
         return readDecision(context, APP_MODE, null) != ChargePolicy.DENIED;
     }
@@ -81,7 +108,59 @@ public final class ConfigProvider extends ContentProvider {
     }
 
     @Override public String getType(Uri uri) { return null; }
-    @Override public Uri insert(Uri uri, ContentValues v) { throw new UnsupportedOperationException("Read only"); }
+    @Override public Uri insert(Uri uri, ContentValues values) {
+        Context context = getContext();
+        if (context == null || !allowedCaller(context)) throw new SecurityException("Diagnostic log is private");
+        if (!LOG_URI.equals(uri) || values == null) throw new UnsupportedOperationException("Read only");
+        String message = values.getAsString("message");
+        if (message == null) return null;
+        appendLog(context, values.getAsString("level"), values.getAsString("source"), message);
+        return LOG_URI;
+    }
     @Override public int update(Uri uri, ContentValues v, String s, String[] a) { throw new UnsupportedOperationException("Read only"); }
     @Override public int delete(Uri uri, String s, String[] a) { throw new UnsupportedOperationException("Read only"); }
+
+    private static void appendLog(Context context, String level, String source, String message) {
+        String cleanLevel = level == null || level.isEmpty() ? "I" : level;
+        if (cleanLevel.length() > 4) cleanLevel = cleanLevel.substring(0, 4);
+        String cleanSource = (source == null ? "" : source).replace('\r', ' ').replace('\n', ' ');
+        if (cleanSource.length() > 80) cleanSource = cleanSource.substring(0, 80);
+        String cleanMessage = message.replace('\r', ' ').replace('\n', ' ');
+        if (cleanMessage.length() > 1800) cleanMessage = cleanMessage.substring(0, 1800) + "…";
+        synchronized (LOG_LOCK) {
+            File file = new File(context.getFilesDir(), LOG_FILE);
+            String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(new Date())
+                    + " [" + cleanLevel + "] " + cleanSource + ": " + cleanMessage + "\n";
+            try (FileOutputStream out = new FileOutputStream(file, true)) {
+                out.write(line.getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                return;
+            }
+            try { trimLog(file); } catch (IOException ignored) { }
+        }
+    }
+
+    private static void trimLog(File file) throws IOException {
+        if (file.length() <= MAX_LOG_BYTES) return;
+        byte[] all = readBytes(file);
+        int start = all.length - MAX_LOG_BYTES;
+        while (start < all.length && (all[start] & 0xC0) == 0x80) start++;
+        while (start < all.length && all[start] != '\n') start++;
+        if (start < all.length) start++;
+        if (start >= all.length) return;
+        byte[] tail = Arrays.copyOfRange(all, start, all.length);
+        try (FileOutputStream out = new FileOutputStream(file, false)) {
+            out.write(tail);
+        }
+    }
+
+    private static byte[] readBytes(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toByteArray();
+        }
+    }
 }

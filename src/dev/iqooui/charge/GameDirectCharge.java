@@ -32,24 +32,17 @@ final class GameDirectCharge {
         // U0() returns the stock foreground app on both reviewed controller variants.
         Method foreground = method(manager, "U0", String.class);
         Method getter = manager.getDeclaredMethod("c0");
-        String controllerName = getter.getReturnType().getName();
-        // Match reviewed GameCube interfaces only. Obfuscated classes can still exist
-        // after an OTA while pointing to an entirely unrelated feature.
-        final String callbackName;
-        switch (controllerName) {
-            case "if.c": callbackName = "fi.e"; break;
-            case "df.c": callbackName = "ai.e"; break; // GameCube 15.0.08.01_de
-            default: throw new NoSuchMethodException("Unsupported GameCube charge controller: " + controllerName);
-        }
-        Class<?> controller = Class.forName(controllerName, false, loader);
-        Class<?> callback = Class.forName(callbackName, false, loader);
+        Class<?> controller = getter.getReturnType();
+        if (controller.isPrimitive() || controller == Void.TYPE) throw new NoSuchMethodException("Stock charge controller unavailable");
         Method current = method(manager, "c0", controller);
         Method open = method(controller, "isOpen", boolean.class);
-        Method request = method(controller, "p0", void.class, boolean.class, callback);
-        Field context = manager.getDeclaredField("U");
-        if (context.getType() != Context.class || Modifier.isStatic(context.getModifiers()))
-            throw new NoSuchFieldException("Unsupported GameCube charge context");
-        context.setAccessible(true);
+        Method request = StockReflection.request(controller);
+        Field context = chargeContext(manager);
+        if (!"if.c".equals(controller.getName()) && !"df.c".equals(controller.getName())
+                || !"p0".equals(request.getName())) {
+            DiagnosticLog.info("Trying untested GameCube hook: controller=" + controller.getName()
+                    + ", request=" + request.getName());
+        }
         Handler main = new Handler(Looper.getMainLooper());
         final class Watch extends BroadcastReceiver {
             final GamePowerSession session = new GamePowerSession();
@@ -66,17 +59,17 @@ final class GameDirectCharge {
                     String pkg = (String) foreground.invoke(managerObject);
                     if (owner == managerObject && pkg != null && pkg.equals(activePackage)) return;
                     leave();
+                    Context c = (Context) context.get(managerObject);
                     if (!ChargePolicy.validPackage(pkg)) {
-                        Log.i(TAG, "Stock foreground package unavailable; no request sent");
+                        DiagnosticLog.info(c, "Stock foreground package unavailable; no request sent");
                         return;
                     }
-                    Context c = (Context) context.get(managerObject);
                     if (c == null || !PKG.equals(c.getPackageName())
                             || (c.getApplicationInfo().flags & ApplicationInfo.FLAG_SYSTEM) == 0) return;
                     Context application = c.getApplicationContext();
                     if (application == null) return;
                     if (ConfigProvider.thresholdFor(application, pkg) == ChargePolicy.DENIED) {
-                        Log.i(TAG, "GameCube configuration did not authorize the foreground app");
+                        DiagnosticLog.info(application, "GameCube configuration did not authorize foreground " + pkg);
                         return;
                     }
                     IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
@@ -91,8 +84,8 @@ final class GameDirectCharge {
                     generation = new Object();
                     session.enter();
                     update(battery);
-                    Log.i(TAG, "Watching wired power in game");
-                } catch (Exception | LinkageError e) { leave(); Log.w(TAG, "Watch unavailable", e); }
+                    DiagnosticLog.info(application, "Watching wired power in game; app=" + pkg);
+                } catch (Exception | LinkageError e) { leave(); DiagnosticLog.warn(app, "Watch unavailable", e); }
             }
             void exit(Object managerObject) {
                 // GameCube can clear its package before dispatching an exit.
@@ -110,9 +103,9 @@ final class GameDirectCharge {
                     try {
                         if (Boolean.TRUE.equals(open.invoke(stock))) {
                             invokeStock(stock, false);
-                            Log.i(TAG, "Sent stock off request on game exit");
+                            DiagnosticLog.info(app, "Sent stock off request on game exit");
                         }
-                    } catch (Exception | LinkageError e) { Log.w(TAG, "Stock off request skipped", e); }
+                    } catch (Exception | LinkageError e) { DiagnosticLog.warn(app, "Stock off request skipped", e); }
                 }
                 owner = null;
                 Context previous = app;
@@ -149,7 +142,7 @@ final class GameDirectCharge {
                     if (!session.claim()) return;
                     int minPercent = ConfigProvider.thresholdFor(app, activePackage);
                     if (minPercent == ChargePolicy.DENIED) {
-                        Log.i(TAG, "Configuration no longer permits this app; no request sent");
+                        DiagnosticLog.info(app, "Configuration no longer permits " + activePackage + "; no request sent");
                         leave();
                         return;
                     }
@@ -162,24 +155,26 @@ final class GameDirectCharge {
                             battery.getBooleanExtra(BatteryManager.EXTRA_PRESENT, false)
                                     && battery.getIntExtra(BatteryManager.EXTRA_HEALTH, -1) == BatteryManager.BATTERY_HEALTH_GOOD,
                             minPercent)) {
-                        Log.i(TAG, "Battery eligibility not met (minimum " + minPercent + "%)");
+                        DiagnosticLog.info(app, "Battery eligibility not met for " + activePackage + " (minimum " + minPercent + "%)");
                         return;
                     }
                     Object stock = current.invoke(owner);
                     if (stock == null || Boolean.TRUE.equals(open.invoke(stock))) return;
                     // The same manager/controller can serve successive foreground apps.
                     if (!ChargePolicy.sameForeground(activePackage, (String) foreground.invoke(owner))) {
-                        Log.i(TAG, "Stock foreground app changed; no request sent");
+                        DiagnosticLog.info(app, "Stock foreground app changed; no request sent");
                         leave();
                         return;
                     }
                     invokeStock(stock, true);
-                    if (Boolean.TRUE.equals(open.invoke(stock))) {
+                    boolean opened = Boolean.TRUE.equals(open.invoke(stock));
+                    if (opened) {
                         session.enabledByModule();
                         ownedController = stock;
                     }
-                    Log.i(TAG, "Sent stock sidebar request; actual power mode is managed by OriginOS");
-                } catch (Exception | LinkageError e) { Log.w(TAG, "Stock request skipped", e); }
+                    DiagnosticLog.info(app, "Sent stock sidebar request for " + activePackage
+                            + (opened ? "; stock reports open" : "; waiting for stock confirmation"));
+                } catch (Exception | LinkageError e) { DiagnosticLog.warn(app, "Stock request skipped", e); }
             }
         }
         Watch watch = new Watch();
@@ -209,7 +204,7 @@ final class GameDirectCharge {
             if (entering && onMain) watch.enter(owner);
             return result;
         });
-        Log.i(TAG, "Stock game lifecycle hook installed (controller=" + controllerName + ")");
+        DiagnosticLog.info("Stock game lifecycle hook installed (controller=" + controller.getName() + ")");
     }
 
     private static Method method(Class<?> owner, String name, Class<?> result, Class<?>... args)
@@ -218,6 +213,26 @@ final class GameDirectCharge {
         if (m.getReturnType() != result || Modifier.isStatic(m.getModifiers())) throw new NoSuchMethodException(name);
         m.setAccessible(true);
         return m;
+    }
+
+    private static Field chargeContext(Class<?> manager) throws NoSuchFieldException {
+        Field preferred = null;
+        try { preferred = manager.getDeclaredField("U"); } catch (NoSuchFieldException ignored) { }
+        if (preferred != null && !Modifier.isStatic(preferred.getModifiers())
+                && Context.class.isAssignableFrom(preferred.getType())) {
+            preferred.setAccessible(true);
+            return preferred;
+        }
+        Field found = null;
+        for (Field field : manager.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || !Context.class.isAssignableFrom(field.getType())) continue;
+            if (found != null) throw new NoSuchFieldException("Ambiguous GameCube charge context");
+            found = field;
+        }
+        if (found == null) throw new NoSuchFieldException("Unsupported GameCube charge context");
+        found.setAccessible(true);
+        DiagnosticLog.info("Trying untested GameCube context field " + found.getName());
+        return found;
     }
     private static boolean wired(Intent intent) {
         int plug = intent == null ? 0 : intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);

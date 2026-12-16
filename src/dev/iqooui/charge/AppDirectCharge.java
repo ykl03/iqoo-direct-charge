@@ -24,7 +24,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.List;
 
-/** Independent app sessions; only the reviewed stock global controller changes power mode. */
+/** Independent app sessions; attempts the stock global controller and fails closed. */
 final class AppDirectCharge {
     private static final String TAG = "IqoouiDirectCharge";
     private static final String HOST = ChargeSettings.HOST_PACKAGE;
@@ -37,25 +37,18 @@ final class AppDirectCharge {
     static void install(XposedModule module, ClassLoader loader) throws ReflectiveOperationException {
         Class<?> appType = Class.forName("com.vivo.gamecube.GameCubeApplication", false, loader);
         Class<?> manager = Class.forName("com.vivo.gameassistant.r", false, loader);
-        Class<?> stock = Class.forName("df.c", false, loader);
-        Class<?> callback = Class.forName("ai.e", false, loader);
+        Class<?> stock = manager.getDeclaredMethod("c0").getReturnType();
+        if (stock.isPrimitive() || stock == Void.TYPE) throw new NoSuchMethodException("Stock global controller unavailable");
         method(manager, "c0", stock, false);
         Method appCreate = method(appType, "onCreate", void.class, false);
-        Method request = method(stock, "p0", void.class, false, boolean.class, callback);
+        Method request = StockReflection.request(stock);
         Method open = method(stock, "isOpen", boolean.class, false);
         Constructor<?> construct = stock.getConstructor(Context.class);
-        Class<?> features = Class.forName("com.vivo.common.a", false, loader);
-        Method featureState = method(features, "q", features, true);
-        Method supportsGlobal = method(features, "h1", boolean.class, false);
-        Class<?> dialogFactory = Class.forName("com.vivo.gameassistant.utils.l", false, loader);
-        Class<?> dialogBuilder = Class.forName("com.originui.widget.dialog.u", false, loader);
-        Class<?> dialogType = Class.forName("com.originui.widget.dialog.VDialog", false, loader);
-        if (!Dialog.class.isAssignableFrom(dialogType)) throw new NoSuchMethodException("Stock dialog type");
-        Method show = method(dialogFactory, "o", dialogType, true, dialogBuilder, int.class);
-        Class<?> confirmType = Class.forName("df.c$d", false, loader);
-        Method confirm = method(confirmType, "onClick", void.class, false, DialogInterface.class, int.class);
-        Field confirmOwner = field(confirmType, "a", stock);
         Field globalController = field(stock, "h", boolean.class);
+        if (!"df.c".equals(stock.getName()) || !"p0".equals(request.getName())) {
+            DiagnosticLog.info("Trying untested GameCube global hook: controller=" + stock.getName()
+                    + ", request=" + request.getName());
+        }
         Class<?> taskInfo = Class.forName("android.app.TaskInfo", false, loader);
         Field focused = field(taskInfo, "isFocused", boolean.class);
         Field user = field(taskInfo, "userId", int.class);
@@ -82,12 +75,10 @@ final class AppDirectCharge {
                         || (application.getApplicationInfo().flags & ApplicationInfo.FLAG_SYSTEM) == 0) return;
                 try {
                     String version = application.getPackageManager().getPackageInfo(HOST, 0).versionName;
-                    if (!"15.0.08.01_de".equals(version) && !"15.0.08.02_de".equals(version)) {
-                        Log.i(TAG, "Custom apps unavailable for GameCube " + version);
-                        return;
-                    }
-                    if (!Boolean.TRUE.equals(supportsGlobal.invoke(featureState.invoke(null)))) {
-                        Log.i(TAG, "Custom apps require stock global direct charge");
+                    DiagnosticLog.info(application, "Attempting selected-app charging on GameCube " + version);
+                    Boolean supported = supportsGlobal(loader, application);
+                    if (Boolean.FALSE.equals(supported)) {
+                        DiagnosticLog.info(application, "Stock reports no global direct charge; no request sent");
                         return;
                     }
                     app = application;
@@ -103,12 +94,12 @@ final class AppDirectCharge {
                     app.getContentResolver().registerContentObserver(ConfigProvider.APP_MODE, false, new ContentObserver(main) {
                         @Override public void onChange(boolean selfChange) { refresh(); }
                     });
-                    Log.i(TAG, "Independent app watcher ready in GameCube daemon");
+                    DiagnosticLog.info(application, "Independent app watcher ready in GameCube daemon");
                     refresh();
                 } catch (Exception | LinkageError e) {
                     enabled = false;
                     finish();
-                    Log.w(TAG, "Independent app watcher unavailable", e);
+                    DiagnosticLog.warn(application, "Independent app watcher unavailable", e);
                 }
             }
 
@@ -122,7 +113,7 @@ final class AppDirectCharge {
                     enabled = false;
                     main.removeCallbacks(tick);
                     finish();
-                    Log.w(TAG, "Unable to refresh selected app configuration", e);
+                    DiagnosticLog.warn(app, "Unable to refresh selected app configuration", e);
                 }
             }
 
@@ -167,7 +158,7 @@ final class AppDirectCharge {
                 } catch (Exception | LinkageError e) {
                     finish();
                     enabled = false;
-                    Log.w(TAG, "Custom app observation stopped", e);
+                    DiagnosticLog.warn(app, "Custom app observation stopped", e);
                 }
                 if (enabled) main.postDelayed(tick, POLL_MS);
             }
@@ -194,8 +185,10 @@ final class AppDirectCharge {
                 showing = true;
                 try { request.invoke(controller, true, null); }
                 finally { showing = false; }
-                if (dialog == null && Boolean.TRUE.equals(open.invoke(controller))) session.enabledByModule();
-                Log.i(TAG, "Sent stock global on request for selected app");
+                boolean opened = Boolean.TRUE.equals(open.invoke(controller));
+                if (dialog == null && opened) session.enabledByModule();
+                DiagnosticLog.info(app, "Sent stock global on request for " + active
+                        + (opened ? "; stock reports open" : "; waiting for stock confirmation"));
             }
 
             void finish() {
@@ -204,46 +197,72 @@ final class AppDirectCharge {
                 dialog = null;
                 if (pending != null) try {
                     if (pending.isShowing()) pending.dismiss();
-                } catch (RuntimeException e) { Log.w(TAG, "Unable to dismiss stale stock dialog", e); }
+                } catch (RuntimeException e) { DiagnosticLog.warn(app, "Unable to dismiss stale stock dialog", e); }
                 boolean owned = session.takeOwnedCharge();
                 session.leave();
                 if (owned && controller != null) try {
                     if (Boolean.TRUE.equals(open.invoke(controller))) {
                         request.invoke(controller, false, null);
-                        Log.i(TAG, "Sent stock global off request on selected app exit or power loss");
+                        DiagnosticLog.info(app, "Sent stock global off request on selected app exit or power loss");
                     }
-                } catch (Exception | LinkageError e) { Log.w(TAG, "Stock app off request failed", e); }
+                } catch (Exception | LinkageError e) { DiagnosticLog.warn(app, "Stock app off request failed", e); }
             }
         }
         Watch watch = new Watch();
-        module.hook(show).intercept(chain -> {
-            Object result = chain.proceed();
-            if (Looper.myLooper() == main.getLooper() && watch.showing && result instanceof Dialog) {
-                watch.dialog = (Dialog) result;
+        Method show = null;
+        Method confirm = null;
+        Field confirmOwner = null;
+        try {
+            Class<?> dialogFactory = Class.forName("com.vivo.gameassistant.utils.l", false, loader);
+            Class<?> dialogBuilder = Class.forName("com.originui.widget.dialog.u", false, loader);
+            Class<?> dialogType = Class.forName("com.originui.widget.dialog.VDialog", false, loader);
+            if (!Dialog.class.isAssignableFrom(dialogType)) throw new NoSuchMethodException("Stock dialog type");
+            show = method(dialogFactory, "o", dialogType, true, dialogBuilder, int.class);
+            Class<?> confirmType = Class.forName(stock.getName() + "$d", false, loader);
+            confirm = method(confirmType, "onClick", void.class, false, DialogInterface.class, int.class);
+            confirmOwner = field(confirmType, "a", stock);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            DiagnosticLog.warn("Stock confirmation hook unavailable; continuing with request hook only", e);
+            show = null;
+            confirm = null;
+            confirmOwner = null;
+        }
+        if (show != null && confirm != null && confirmOwner != null) {
+            final Method showHook = show;
+            final Method confirmHook = confirm;
+            final Field confirmOwnerField = confirmOwner;
+            try {
+                module.hook(showHook).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (Looper.myLooper() == main.getLooper() && watch.showing && result instanceof Dialog) {
+                        watch.dialog = (Dialog) result;
+                    }
+                    return result;
+                });
+                module.hook(confirmHook).intercept(chain -> {
+                    if (watch.controller == null || confirmOwnerField.get(chain.getThisObject()) != watch.controller) return chain.proceed();
+                    Dialog expected = watch.dialog;
+                    if (expected == null || chain.getArg(0) != expected || Looper.myLooper() != main.getLooper()) return null;
+                    try {
+                        if (!watch.stillEligible() || !Boolean.FALSE.equals(open.invoke(watch.controller))) {
+                            expected.dismiss();
+                            return null;
+                        }
+                    } catch (Exception | LinkageError e) {
+                        expected.dismiss();
+                        DiagnosticLog.warn(watch.app, "Selected app confirmation no longer eligible", e);
+                        return null;
+                    } finally { watch.dialog = null; }
+                    Object result = chain.proceed();
+                    try {
+                        if (Boolean.TRUE.equals(open.invoke(watch.controller))) watch.session.enabledByModule();
+                    } catch (Exception | LinkageError e) { DiagnosticLog.warn(watch.app, "Unable to attribute confirmed stock request", e); }
+                    return result;
+                });
+            } catch (RuntimeException | LinkageError e) {
+                DiagnosticLog.warn("Stock confirmation hooks unavailable; continuing with request hook only", e);
             }
-            return result;
-        });
-        module.hook(confirm).intercept(chain -> {
-            if (watch.controller == null || confirmOwner.get(chain.getThisObject()) != watch.controller) return chain.proceed();
-            Dialog expected = watch.dialog;
-            // A stock confirmation is authoritative only for the original still-eligible session.
-            if (expected == null || chain.getArg(0) != expected || Looper.myLooper() != main.getLooper()) return null;
-            try {
-                if (!watch.stillEligible() || !Boolean.FALSE.equals(open.invoke(watch.controller))) {
-                    expected.dismiss();
-                    return null;
-                }
-            } catch (Exception | LinkageError e) {
-                expected.dismiss();
-                Log.w(TAG, "Selected app confirmation no longer eligible", e);
-                return null;
-            } finally { watch.dialog = null; }
-            Object result = chain.proceed();
-            try {
-                if (Boolean.TRUE.equals(open.invoke(watch.controller))) watch.session.enabledByModule();
-            } catch (Exception | LinkageError e) { Log.w(TAG, "Unable to attribute confirmed stock request", e); }
-            return result;
-        });
+        }
         module.hook(appCreate).intercept(chain -> {
             Object result = chain.proceed();
             if (Looper.myLooper() == main.getLooper()) watch.start((Application) chain.getThisObject());
@@ -254,6 +273,17 @@ final class AppDirectCharge {
     private static boolean isWired(Intent battery) {
         int plug = battery == null ? 0 : battery.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
         return plug == BatteryManager.BATTERY_PLUGGED_AC || plug == BatteryManager.BATTERY_PLUGGED_USB;
+    }
+
+    private static Boolean supportsGlobal(ClassLoader loader, Context context) {
+        try {
+            Class<?> features = Class.forName("com.vivo.common.a", false, loader);
+            Object state = method(features, "q", features, true).invoke(null);
+            return Boolean.TRUE.equals(method(features, "h1", boolean.class, false).invoke(state));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            DiagnosticLog.warn(context, "Global support query unavailable; trying stock controller", e);
+            return null;
+        }
     }
 
     private static Field field(Class<?> owner, String name, Class<?> type) throws ReflectiveOperationException {
